@@ -180,6 +180,14 @@ input.text-input{padding:11px 14px;font-weight:500;}
 
 /* ---- Breakdown table ---- */
 .card{background:#fff;border-radius:18px;box-shadow:var(--shadow);border:1px solid var(--line);padding:20px;margin-bottom:20px;}
+.pausa-card{border-top:4px solid var(--orange);}
+.pausa-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin-top:14px;}
+.pausa-grid > div{background:#FFF6F1;border-radius:14px;padding:14px;}
+.pausa-grid > div.destaque{background:linear-gradient(135deg,var(--orange),var(--orange-dark));}
+.pausa-grid > div.destaque .pausa-num,.pausa-grid > div.destaque .pausa-lbl{color:#fff;}
+.pausa-num{display:block;font-family:var(--font-display);font-size:22px;font-weight:700;color:var(--ink);}
+.pausa-lbl{display:block;font-size:12.5px;color:var(--ink-faint);margin-top:4px;line-height:1.35;}
+.pausa-nota{font-size:11.5px;color:var(--ink-faint);margin:12px 0 0;}
 .card h3{margin:0 0 14px;font-size:15px;}
 table{width:100%;border-collapse:collapse;font-size:13.5px;}
 table.breakdown td{padding:11px 4px;border-bottom:1px solid var(--line);}
@@ -336,7 +344,14 @@ const CONFIG = {
   // a Taxa de Resolução (meta 90%) em seu lugar. Formato: "AAAA-MM", onde MM é o
   // mês final do ciclo (ex: ciclo 16/ago a 15/set/2026 = "2026-09").
   // Ciclos anteriores a este continuam usando NPS normalmente.
-  REGRA_NOVA_DESDE: "2026-09"
+  REGRA_NOVA_DESDE: "2026-09",
+
+  // A partir deste ciclo (inclusive), ligação de sucesso passa a ser acima de 60s
+  // (antes era acima de 40s). Mesmo formato "AAAA-MM" (mês final do ciclo).
+  CORTE_60S_DESDE: "2026-12",
+
+  // Peso de cada ligação na pontuação (pontos = ligações × peso + chats).
+  PESO_LIGACAO: 1.8
 };
 
 /* ============================================================
@@ -353,6 +368,42 @@ let pinBuffer = "";
 function normKey(s){
   return (s||"").toString().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
     .toLowerCase().replace(/[^a-z0-9]/g,"");
+}
+// Colunas opcionais: vazio vira null (o bloco não aparece), número vira número.
+function parseOpcional(v){
+  if(v===undefined || v===null || v.toString().trim()==="") return null;
+  const n = parseDecimal(v);
+  return isNaN(n) ? null : n;
+}
+function fmtNum1(n){
+  return (Math.round(n*10)/10).toLocaleString("pt-BR",{minimumFractionDigits:0,maximumFractionDigits:1});
+}
+function fmtMinutos(min){
+  const m = Math.round(min);
+  const h = Math.floor(m/60), r = m%60;
+  if(h===0) return r + " min";
+  return h + " h" + (r ? " " + r.toString().padStart(2,"0") + " min" : "");
+}
+function usaCorte60(ciclo){
+  return cicloSortKey(ciclo) >= CONFIG.CORTE_60S_DESDE;
+}
+// Bloco "Pausa improdutiva no ciclo": só aparece se a planilha tiver os dados.
+function pausaImprodutivaHtml(r, metaPontuacaoProp){
+  if(r.pausaImprodutivaMin===null && r.ligacoesPerdidas===null && r.chatsPerdidos===null) return "";
+  const lig = r.ligacoesPerdidas || 0, chats = r.chatsPerdidos || 0;
+  const pontos = lig * CONFIG.PESO_LIGACAO + chats;
+  const pctMeta = metaPontuacaoProp>0 ? pontos/metaPontuacaoProp : 0;
+  return `<div class="card pausa-card">
+    <h3>Pausa improdutiva no ciclo</h3>
+    <p class="muted">Pausa particular e o que passou do limite do descanso ou da refeição. Enquanto você estava nessa pausa, estes atendimentos foram para os colegas.</p>
+    <div class="pausa-grid">
+      <div><span class="pausa-num">${r.pausaImprodutivaMin!==null ? fmtMinutos(r.pausaImprodutivaMin) : "—"}</span><span class="pausa-lbl">em pausa improdutiva</span></div>
+      <div><span class="pausa-num">${fmtNum1(lig)}</span><span class="pausa-lbl">ligações que foram para os colegas</span></div>
+      <div><span class="pausa-num">${fmtNum1(chats)}</span><span class="pausa-lbl">chats que foram para os colegas</span></div>
+      <div class="destaque"><span class="pausa-num">até ${fmtNum1(pontos)}</span><span class="pausa-lbl">pontos que você poderia ter ganho${pctMeta>0 ? " (" + fmtPct(pctMeta) + " da sua meta)" : ""}</span></div>
+    </div>
+    <p class="pausa-nota">Pontos = ligações × ${CONFIG.PESO_LIGACAO.toString().replace(".",",")} + chats, considerando que todo atendimento recebido viraria ponto.</p>
+  </div>`;
 }
 function parseInteiro(v){
   // Para campos que são sempre números inteiros (pontuação, ligações, retenções, dias, faltas).
@@ -466,7 +517,10 @@ const HEADER_MAP = {
   retencoes:"retencoes", retencao:"retencoes", qtdretencoes:"retencoes",
   diastrabalhados:"diasTrabalhados",
   faltas:"faltas", faltasnaojustificadas:"faltas",
-  medidadisciplinar:"medidaDisciplinar"
+  medidadisciplinar:"medidaDisciplinar",
+  pausaimprodutivamin:"pausaImprodutivaMin", pausaimprodutiva:"pausaImprodutivaMin", minutospausaimprodutiva:"pausaImprodutivaMin",
+  ligacoesperdidas:"ligacoesPerdidas", chamadasperdidas:"ligacoesPerdidas",
+  chatsperdidos:"chatsPerdidos"
 };
 
 function getSheetUrl(){
@@ -566,7 +620,10 @@ function processRows(rawData){
       retencoes: parseInteiro(rec.retencoes),
       diasTrabalhados: parseInteiro(rec.diasTrabalhados) || CONFIG.CICLO_DIAS,
       faltas: parseInteiro(rec.faltas),
-      medidaDisciplinar: parseBoolSim(rec.medidaDisciplinar)
+      medidaDisciplinar: parseBoolSim(rec.medidaDisciplinar),
+      pausaImprodutivaMin: parseOpcional(rec.pausaImprodutivaMin),
+      ligacoesPerdidas: parseOpcional(rec.ligacoesPerdidas),
+      chatsPerdidos: parseOpcional(rec.chatsPerdidos)
     };
     const calc = calcularComissao(parsedRec);
     const full = Object.assign({}, parsedRec, {calc});
@@ -919,14 +976,23 @@ function renderAgentView(){
     </div>`;
   }
 
+  let pausaHtml = "";
+  let rotuloLigacoes = "Ligações (>40s)";
+  if(sel !== "__all__"){
+    const r = agent.ciclos.find(x=>x.ciclo===sel);
+    pausaHtml = pausaImprodutivaHtml(r, metaPontuacaoProp);
+    if(usaCorte60(r.ciclo)) rotuloLigacoes = "Ligações (>60s)";
+  }
+
   container.innerHTML = `
     ${calloutHtml}
     ${eligHtml}
     <div class="kpi-grid">
       ${kpiCard("Pontuação", `${pontuacaoAtingida.toFixed(1)} / ${metaPontuacaoProp.toFixed(1)}`, `${fmtPct(pctPont)} da meta`, pctPont, true)}
-      ${kpiCard("Ligações (>40s)", `${ligacoesAtingida.toFixed(0)} / ${metaLigacoesProp.toFixed(0)}`, `${fmtPct(pctLig)} da meta`, pctLig, true)}
+      ${kpiCard(rotuloLigacoes, `${ligacoesAtingida.toFixed(0)} / ${metaLigacoesProp.toFixed(0)}`, `${fmtPct(pctLig)} da meta`, pctLig, true)}
       ${extraKpis}
     </div>
+    ${pausaHtml}
     ${breakdownHtml}
     ${cyclesTableHtml}
   `;
