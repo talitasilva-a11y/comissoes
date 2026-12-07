@@ -351,7 +351,27 @@ const CONFIG = {
   CORTE_60S_DESDE: "2026-12",
 
   // Peso de cada ligação na pontuação (pontos = ligações × peso + chats).
-  PESO_LIGACAO: 1.8
+  PESO_LIGACAO: 1.8,
+
+  // A partir deste ciclo (inclusive): meta por dia útil restante e redução da meta
+  // pelo tempo de pausa backoffice no discador. Formato "AAAA-MM" (mês final do ciclo).
+  META_DIARIA_DESDE: "2026-12",
+
+  // Jornada diária em minutos (8h24). Usada para converter minutos de backoffice em fração de dia.
+  JORNADA_MIN: 504,
+
+  // Feriados (nacionais + Ceará) que não contam como dia útil. Formato "AAAA-MM-DD".
+  // Carnaval e Corpus Christi são pontos facultativos: remova da lista se não forem folga.
+  FERIADOS: [
+    // 2026
+    "2026-01-01", "2026-02-16", "2026-02-17", "2026-03-19", "2026-03-25", "2026-04-03",
+    "2026-04-21", "2026-05-01", "2026-06-04", "2026-09-07", "2026-10-12", "2026-11-02",
+    "2026-11-20", "2026-12-25",
+    // 2027
+    "2027-01-01", "2027-02-08", "2027-02-09", "2027-03-19", "2027-03-25", "2027-03-26",
+    "2027-04-21", "2027-05-01", "2027-05-27", "2027-09-07", "2027-10-12", "2027-11-02",
+    "2027-11-15", "2027-11-20", "2027-12-25"
+  ]
 };
 
 /* ============================================================
@@ -384,10 +404,76 @@ function fmtMinutos(min){
   if(h===0) return r + " min";
   return h + " h" + (r ? " " + r.toString().padStart(2,"0") + " min" : "");
 }
+function usaMetaDiaria(ciclo){
+  return cicloSortKey(ciclo) >= CONFIG.META_DIARIA_DESDE;
+}
+/* ---- Dias úteis (seg-sex, sem feriados). Ciclo = 16 do mês anterior a 15 do mês do ciclo ---- */
+function dataKey(d){
+  return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+}
+function ehDiaUtil(d){
+  const w = d.getDay();
+  return w!==0 && w!==6 && !CONFIG.FERIADOS.includes(dataKey(d));
+}
+function contarDiasUteis(ini, fim){ // inclusivo
+  let n = 0;
+  for(let d = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate()); d <= fim; d.setDate(d.getDate()+1)){
+    if(ehDiaUtil(d)) n++;
+  }
+  return n;
+}
+function cicloDatas(ciclo){
+  const ym = cicloToYM(ciclo);
+  if(!ym) return null;
+  return {ini: new Date(ym.ano, ym.mes-2, 16), fim: new Date(ym.ano, ym.mes-1, 15)};
+}
+function diasUteisCiclo(ciclo){
+  const dt = cicloDatas(ciclo);
+  return dt ? contarDiasUteis(dt.ini, dt.fim) : 0;
+}
+// Dias úteis que ainda faltam, começando de amanhã até o dia 15. null = ciclo já encerrado ou ainda não iniciado.
+function diasUteisRestantes(ciclo, hoje){
+  const dt = cicloDatas(ciclo);
+  if(!dt) return null;
+  hoje = hoje || new Date();
+  const h = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+  if(h > dt.fim || h < dt.ini) return null;
+  const amanha = new Date(h.getFullYear(), h.getMonth(), h.getDate()+1);
+  return amanha > dt.fim ? 0 : contarDiasUteis(amanha, dt.fim);
+}
 function usaCorte60(ciclo){
   return cicloSortKey(ciclo) >= CONFIG.CORTE_60S_DESDE;
 }
 // Bloco "Pausa improdutiva no ciclo": só aparece se a planilha tiver os dados.
+// Bloco "Meta por dia": só no ciclo único e em ciclo em andamento.
+function metaPorDiaHtml(r, faltamPontos, faltamLig){
+  if(!usaMetaDiaria(r.ciclo)) return "";
+  const rest = diasUteisRestantes(r.ciclo);
+  const bo = r.pausaBackofficeMin || 0;
+  const reducaoHtml = (bo > 0 && (r.calc.reducaoBackofficePontos>0 || r.calc.reducaoBackofficeLigacoes>0))
+    ? `<p class="pausa-nota">Pausa backoffice no discador: ${fmtMinutos(bo)}. Isso reduziu sua meta em ${fmtNum1(r.calc.reducaoBackofficePontos)} pontos e ${fmtNum1(r.calc.reducaoBackofficeLigacoes)} ligações.</p>`
+    : "";
+  if(rest === null && !reducaoHtml) return "";
+  let corpo = "";
+  if(rest !== null){
+    if(faltamPontos<=0 && faltamLig<=0){
+      corpo = `<p class="muted">Você já bateu as metas de pontuação e ligações deste ciclo.</p>`;
+    } else if(rest === 0){
+      corpo = `<p class="muted">Hoje é o último dia do ciclo. Faltam ${fmtNum1(faltamPontos)} pontos e ${Math.ceil(faltamLig)} ligações.</p>`;
+    } else {
+      corpo = `<div class="pausa-grid">
+        <div><span class="pausa-num">${rest}</span><span class="pausa-lbl">dias úteis restantes (a partir de amanhã até dia 15)</span></div>
+        <div class="destaque"><span class="pausa-num">${fmtNum1(Math.ceil(faltamPontos/rest*10)/10)}</span><span class="pausa-lbl">pontos por dia para bater a meta</span></div>
+        <div class="destaque"><span class="pausa-num">${fmtNum1(Math.ceil(faltamLig/rest*10)/10)}</span><span class="pausa-lbl">ligações por dia para bater a meta</span></div>
+      </div>`;
+    }
+  }
+  return `<div class="card pausa-card">
+    <h3>Meta por dia</h3>
+    ${corpo}
+    ${reducaoHtml}
+  </div>`;
+}
 function pausaImprodutivaHtml(r, metaPontuacaoProp){
   if(r.pausaImprodutivaMin===null && r.ligacoesPerdidas===null && r.chatsPerdidos===null) return "";
   const lig = r.ligacoesPerdidas || 0, chats = r.chatsPerdidos || 0;
@@ -518,6 +604,7 @@ const HEADER_MAP = {
   diastrabalhados:"diasTrabalhados",
   faltas:"faltas", faltasnaojustificadas:"faltas",
   medidadisciplinar:"medidaDisciplinar",
+  pausabackofficemin:"pausaBackofficeMin", pausabackoffice:"pausaBackofficeMin", backoffice:"pausaBackofficeMin", minutosbackoffice:"pausaBackofficeMin",
   pausaimprodutivamin:"pausaImprodutivaMin", pausaimprodutiva:"pausaImprodutivaMin", minutospausaimprodutiva:"pausaImprodutivaMin",
   ligacoesperdidas:"ligacoesPerdidas", chamadasperdidas:"ligacoesPerdidas",
   chatsperdidos:"chatsPerdidos"
@@ -622,6 +709,7 @@ function processRows(rawData){
       faltas: parseInteiro(rec.faltas),
       medidaDisciplinar: parseBoolSim(rec.medidaDisciplinar),
       pausaImprodutivaMin: parseOpcional(rec.pausaImprodutivaMin),
+      pausaBackofficeMin: parseOpcional(rec.pausaBackofficeMin),
       ligacoesPerdidas: parseOpcional(rec.ligacoesPerdidas),
       chatsPerdidos: parseOpcional(rec.chatsPerdidos)
     };
@@ -641,8 +729,22 @@ function processRows(rawData){
 function calcularComissao(r){
   const V = CONFIG.VALORES, L = CONFIG.LIMIARES;
   const proporcao = Math.max(0, Math.min(1, r.diasTrabalhados / CONFIG.CICLO_DIAS));
-  const metaPontuacaoProp = r.metaPontuacao * proporcao;
-  const metaLigacoesProp = r.metaLigacoes * proporcao;
+  // Meta proporcional aos dias corridos trabalhados (férias/afastamento)
+  const metaPontuacaoBase = r.metaPontuacao * proporcao;
+  const metaLigacoesBase = r.metaLigacoes * proporcao;
+  // Pausa backoffice no discador: cada JORNADA_MIN minutos equivale a 1 dia útil da meta diária
+  let reducaoBackofficePontos = 0, reducaoBackofficeLigacoes = 0;
+  const bo = r.pausaBackofficeMin || 0;
+  if(bo > 0 && usaMetaDiaria(r.ciclo)){
+    const du = diasUteisCiclo(r.ciclo);
+    if(du > 0){
+      const diasEquiv = bo / CONFIG.JORNADA_MIN;
+      reducaoBackofficePontos = Math.min(metaPontuacaoBase, (r.metaPontuacao / du) * diasEquiv);
+      reducaoBackofficeLigacoes = Math.min(metaLigacoesBase, (r.metaLigacoes / du) * diasEquiv);
+    }
+  }
+  const metaPontuacaoProp = metaPontuacaoBase - reducaoBackofficePontos;
+  const metaLigacoesProp = metaLigacoesBase - reducaoBackofficeLigacoes;
 
   const pctPontuacao = metaPontuacaoProp > 0 ? r.pontuacaoAtingida / metaPontuacaoProp : 0;
   const pctLigacoes = metaLigacoesProp > 0 ? r.ligacoesAtingida / metaLigacoesProp : 0;
@@ -687,6 +789,7 @@ function calcularComissao(r){
 
   return {
     proporcao, metaPontuacaoProp, metaLigacoesProp,
+    reducaoBackofficePontos, reducaoBackofficeLigacoes,
     pctPontuacao, pctLigacoes,
     eligible, reasons, novaRegra,
     valorPontuacao, valorLigacoes, valorSatisfacao, valorNPS,
@@ -981,7 +1084,7 @@ function renderAgentView(){
   let rotuloLigacoes = sel === "__all__" ? "Ligações de sucesso" : "Ligações (>40s)";
   if(sel !== "__all__"){
     const r = agent.ciclos.find(x=>x.ciclo===sel);
-    pausaHtml = pausaImprodutivaHtml(r, metaPontuacaoProp);
+    pausaHtml = metaPorDiaHtml(r, faltam, Math.max(0, metaLigacoesProp - ligacoesAtingida)) + pausaImprodutivaHtml(r, metaPontuacaoProp);
     if(usaCorte60(r.ciclo)) rotuloLigacoes = "Ligações (>60s)";
   }
 
