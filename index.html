@@ -977,7 +977,8 @@ function renderAgentView(){
   }
 
   let pausaHtml = "";
-  let rotuloLigacoes = "Ligações (>40s)";
+  // No ciclo único, o rótulo segue o corte do ciclo; em "Todos os ciclos" fica genérico.
+  let rotuloLigacoes = sel === "__all__" ? "Ligações de sucesso" : "Ligações (>40s)";
   if(sel !== "__all__"){
     const r = agent.ciclos.find(x=>x.ciclo===sel);
     pausaHtml = pausaImprodutivaHtml(r, metaPontuacaoProp);
@@ -1270,7 +1271,7 @@ function pdfDrawExtrato(doc, logoSrc, r, periodo, indexAtual, totalRegistros){
 
   const criterios = [
     ["Pontuação", r.pontuacaoAtingida.toFixed(1)+" / "+c.metaPontuacaoProp.toFixed(1), "Meta >= 100%", c.pctPontuacao>=1],
-    ["Ligações (>40s)", r.ligacoesAtingida.toFixed(0)+" / "+c.metaLigacoesProp.toFixed(0), "Meta >= 100%", c.pctLigacoes>=1],
+    [(usaCorte60(r.ciclo) ? "Ligações (>60s)" : "Ligações (>40s)"), r.ligacoesAtingida.toFixed(0)+" / "+c.metaLigacoesProp.toFixed(0), "Meta >= 100%", c.pctLigacoes>=1],
     ["Satisfação", r.satisfacao.toFixed(1)+"%", "Meta >= 90%", r.satisfacao>=CONFIG.LIMIARES.SATISFACAO_MIN],
     [rotuloQuarto, quartoValor, "Meta "+quartoMeta, quartoAtingiu],
     ["Monitoria", r.monitoria.toFixed(1)+"%", "Bônus/penalidade por faixa", null],
