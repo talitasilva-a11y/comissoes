@@ -1093,7 +1093,7 @@ function renderAgentView(){
     ${eligHtml}
     <div class="kpi-grid">
       ${kpiCard("Pontuação", `${pontuacaoAtingida.toFixed(1)} / ${metaPontuacaoProp.toFixed(1)}`, `${fmtPct(pctPont)} da meta`, pctPont, true)}
-      ${kpiCard(rotuloLigacoes, `${ligacoesAtingida.toFixed(0)} / ${metaLigacoesProp.toFixed(0)}`, `${fmtPct(pctLig)} da meta`, pctLig, true)}
+      ${kpiCard(rotuloLigacoes, `${ligacoesAtingida.toFixed(0)} / ${metaLigacoesProp.toFixed(0)}`, `${fmtPct(pctLig)} da meta` + (metaLigacoesProp-ligacoesAtingida>0 ? ` · faltam ${Math.ceil(metaLigacoesProp-ligacoesAtingida)}` : ` · meta batida`), pctLig, true)}
       ${extraKpis}
     </div>
     ${pausaHtml}
